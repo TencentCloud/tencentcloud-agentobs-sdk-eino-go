@@ -1,10 +1,12 @@
 package agentobs
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
 	"encoding/base64"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -240,6 +242,31 @@ func TestResolveCLSTransportAPIKey(t *testing.T) {
 			t.Errorf("transport = %v, err = %v", transport, err)
 		}
 	})
+	t.Run("config secrets win over environment api key", func(t *testing.T) {
+		t.Setenv(EnvAPIKey, "env-api-key")
+		transport, err := resolveCLSTransport(&Config{Region: "ap-guangzhou", TopicID: "topic-1", SecretID: "id", SecretKey: "key"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := transport.headers["x-cls-apikey"]; ok {
+			t.Errorf("ambient %s replaced configured secrets: %v", EnvAPIKey, transport.headers)
+		}
+		if transport.headers["Authorization"] != "Basic "+base64.StdEncoding.EncodeToString([]byte("id:key")) {
+			t.Errorf("headers = %v", transport.headers)
+		}
+	})
+	t.Run("environment api key wins over environment secrets", func(t *testing.T) {
+		t.Setenv(EnvAPIKey, "env-api-key")
+		t.Setenv(EnvSecretID, "env-id")
+		t.Setenv(EnvSecretKey, "env-key")
+		transport, err := resolveCLSTransport(&Config{Region: "ap-guangzhou", TopicID: "topic-1"})
+		if err != nil || transport.headers["x-cls-apikey"] != "env-api-key" {
+			t.Errorf("transport = %v, err = %v", transport, err)
+		}
+		if _, ok := transport.headers["Authorization"]; ok {
+			t.Error("Authorization must not be sent with an API key")
+		}
+	})
 	t.Run("missing credentials mention the api key", func(t *testing.T) {
 		t.Setenv(EnvAPIKey, "")
 		t.Setenv(EnvSecretID, "")
@@ -300,6 +327,28 @@ func TestCLSExporterAPIKeyRequest(t *testing.T) {
 	}
 	if got.Get("Content-Encoding") != "gzip" || got.Get("Content-Type") != "application/x-protobuf" {
 		t.Errorf("encoding headers = %q / %q", got.Get("Content-Encoding"), got.Get("Content-Type"))
+	}
+}
+
+func TestPlainHTTPEndpointWarns(t *testing.T) {
+	var buf bytes.Buffer
+	prev := log.Writer()
+	log.SetOutput(&buf)
+	defer log.SetOutput(prev)
+
+	cfg := &Config{TopicID: "topic-1", APIKey: "secret-api-key", Endpoint: "https://localhost:4318"}
+	if _, err := resolveCLSTransport(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if buf.Len() != 0 {
+		t.Errorf("unexpected log for https: %q", buf.String())
+	}
+	cfg.Endpoint, cfg.Insecure = "http://localhost:4318", true
+	if _, err := resolveCLSTransport(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := buf.String(); !strings.Contains(got, "unencrypted") || strings.Contains(got, "secret-api-key") {
+		t.Errorf("log = %q", got)
 	}
 }
 

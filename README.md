@@ -54,18 +54,20 @@ For Graph/Chain, register with `compose.WithCallbacks(handler)`. You can also re
 
 | Item | Source |
 | --- | --- |
-| API Key | `Config.APIKey`, otherwise the `CLS_API_KEY` environment variable. Takes precedence; SecretId/SecretKey are ignored when set |
-| SecretId / SecretKey | Used when no API Key is set. `Config.SecretID/SecretKey`, otherwise the `TENCENTCLOUD_SECRET_ID` / `TENCENTCLOUD_SECRET_KEY` environment variables |
+| API Key | `Config.APIKey`, otherwise the `CLS_API_KEY` environment variable |
+| SecretId / SecretKey | `Config.SecretID/SecretKey`, otherwise the `TENCENTCLOUD_SECRET_ID` / `TENCENTCLOUD_SECRET_KEY` environment variables |
 | Region | `Config.Region`, otherwise `CLS_DEFAULT_REGION`, e.g. `ap-guangzhou` |
 | Trace topic | `Config.TopicID`, otherwise `CLS_TOPIC_ID` |
 | Endpoint | Public `https://{region}.cls.tencentcs.com/v1/traces`; with `Intranet: true`, the VPC endpoint `{region}.cls.tencentyun.com`; or set `Endpoint` explicitly |
+
+Credential precedence: `Config.APIKey` > `Config.SecretID/SecretKey` > `CLS_API_KEY` > `TENCENTCLOUD_SECRET_ID/KEY`. Credentials set in `Config` always win over environment variables, so an ambient `CLS_API_KEY` never replaces secrets configured in code.
 
 Requests use OTLP/HTTP protobuf with gzip compression and authenticate with the `x-cls-apikey` header (API Key) or HTTP Basic authentication (`SecretId:SecretKey`), and carry a `topic_id` header. For cross-region uploads, set `CrossRegion` to send the `x-cross-region` header.
 
 Security requirements:
 
 - Never hardcode secrets. Use a CAM sub-account that only has CLS write permission, and inject its keys through environment variables or a secret manager.
-- `Endpoint` accepts https only by default. http is allowed only when `Insecure: true` is set explicitly, for local debugging only. The URL must not contain a username or password.
+- `Endpoint` accepts https only by default. http is allowed only when `Insecure: true` is set explicitly, for local debugging only, and logs a warning because credentials are then sent unencrypted. The URL must not contain a username or password.
 - Configuration error messages never include secrets.
 
 ## Span hierarchy and fields
