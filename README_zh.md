@@ -54,18 +54,20 @@ Graph/Chain 用 `compose.WithCallbacks(handler)` 注册即可；也可以调用 
 
 | 项 | 来源 |
 | --- | --- |
-| API Key | `Config.APIKey`，否则读环境变量 `CLS_API_KEY`。配置后优先使用，忽略 SecretId/SecretKey |
-| SecretId / SecretKey | 未配置 API Key 时使用。`Config.SecretID/SecretKey`，否则读环境变量 `TENCENTCLOUD_SECRET_ID` / `TENCENTCLOUD_SECRET_KEY` |
+| API Key | `Config.APIKey`，否则读环境变量 `CLS_API_KEY` |
+| SecretId / SecretKey | `Config.SecretID/SecretKey`，否则读环境变量 `TENCENTCLOUD_SECRET_ID` / `TENCENTCLOUD_SECRET_KEY` |
 | 地域 | `Config.Region`，否则读 `CLS_DEFAULT_REGION`，例如 `ap-guangzhou` |
 | Trace 主题 | `Config.TopicID`，否则读 `CLS_TOPIC_ID` |
 | 上报地址 | 公网 `https://{region}.cls.tencentcs.com/v1/traces`；设置 `Intranet: true` 时走内网 `{region}.cls.tencentyun.com`；也可用 `Endpoint` 指定 |
+
+凭证优先级：`Config.APIKey` > `Config.SecretID/SecretKey` > `CLS_API_KEY` > `TENCENTCLOUD_SECRET_ID/KEY`。代码里 `Config` 显式配置的凭证总是优先于环境变量，环境中残留的 `CLS_API_KEY` 不会替换代码里配置的 SecretId/SecretKey。
 
 请求格式为 OTLP/HTTP protobuf，gzip 压缩，用 `x-cls-apikey` 请求头（API Key）或 HTTP Basic（`SecretId:SecretKey`）鉴权，并携带 `topic_id` 请求头。跨地域上报时设置 `CrossRegion`，会写入 `x-cross-region` 请求头。
 
 安全要求：
 
 - 不要把密钥写进代码。请使用只授予 CLS 写权限的 CAM 子账号，通过环境变量或密钥管理系统注入密钥。
-- `Endpoint` 默认只接受 https。只有显式设置 `Insecure: true` 才允许 http，仅限本地调试。URL 中不能带用户名密码。
+- `Endpoint` 默认只接受 https。只有显式设置 `Insecure: true` 才允许 http，仅限本地调试，此时凭证会明文传输，SDK 会打印警告。URL 中不能带用户名密码。
 - 配置错误返回的错误信息里不会出现密钥。
 
 ## Span 层级与字段

@@ -86,9 +86,9 @@ type Config struct {
 	// CrossRegion sets the x-cross-region header when uploading from another
 	// region, for example "ap-guangzhou".
 	CrossRegion string
-	// APIKey authenticates the upload with the x-cls-apikey header. Falls back
-	// to CLS_API_KEY and takes precedence over SecretID/SecretKey. Never
-	// hardcode it.
+	// APIKey authenticates the upload with the x-cls-apikey header and takes
+	// precedence over SecretID/SecretKey. Falls back to CLS_API_KEY only when
+	// none of APIKey/SecretID/SecretKey is set in Config. Never hardcode it.
 	APIKey string
 	// SecretID authenticates the upload (HTTP Basic) together with SecretKey
 	// when no APIKey is set. Falls back to TENCENTCLOUD_SECRET_ID. Never
@@ -349,6 +349,9 @@ func resolveCLSTransport(cfg *Config) (*clsTransport, error) {
 	if err != nil {
 		return nil, err
 	}
+	if strings.HasPrefix(endpoint, "http://") {
+		log.Printf("agentobs: CLS endpoint uses plain http; credentials are sent unencrypted (testing only)")
+	}
 	headers := map[string]string{
 		authHeader: authValue,
 		"topic_id": topicID,
@@ -362,11 +365,17 @@ func resolveCLSTransport(cfg *Config) (*clsTransport, error) {
 	return &clsTransport{endpoint: endpoint, headers: headers}, nil
 }
 
-// clsAuthHeader picks the credential header. An API Key wins over
-// SecretID/SecretKey; a malformed key is an error rather than a silent
-// fallback to the secrets.
+// clsAuthHeader picks the credential header. Explicit Config fields win over
+// environment variables, and within each source an API Key wins over
+// SecretID/SecretKey: Config.APIKey, Config.SecretID/SecretKey, CLS_API_KEY,
+// then TENCENTCLOUD_SECRET_ID/KEY. A malformed key is an error rather than a
+// silent fallback to the secrets.
 func clsAuthHeader(cfg *Config) (string, string, error) {
-	if apiKey := strings.TrimSpace(firstNonEmpty(cfg.APIKey, os.Getenv(EnvAPIKey))); apiKey != "" {
+	apiKey := strings.TrimSpace(cfg.APIKey)
+	if apiKey == "" && strings.TrimSpace(cfg.SecretID) == "" && strings.TrimSpace(cfg.SecretKey) == "" {
+		apiKey = strings.TrimSpace(os.Getenv(EnvAPIKey))
+	}
+	if apiKey != "" {
 		if strings.ContainsFunc(apiKey, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
 			return "", "", errors.New("agentobs: invalid CLS API key")
 		}
