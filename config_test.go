@@ -267,7 +267,6 @@ func TestResolveCLSTransportAPIKey(t *testing.T) {
 	})
 	t.Run("missing credentials mention the api key", func(t *testing.T) {
 		clearEnvAliases(t)
-		clearEnvConflictWarned()
 		_, err := resolveCLSTransport(&Config{Region: "ap-guangzhou", TopicID: "topic-1"})
 		if err == nil || !strings.Contains(err.Error(), EnvAPIKey) {
 			t.Errorf("err = %v", err)
