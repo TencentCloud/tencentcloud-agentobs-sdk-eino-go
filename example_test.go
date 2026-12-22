@@ -19,9 +19,10 @@ import (
 // with github.com/cloudwego/eino-ext/components/model/openai.
 var chatModel model.ToolCallingChatModel
 
-// Credentials, region and topic come from CLS_API_KEY (or
-// TENCENTCLOUD_SECRET_ID and TENCENTCLOUD_SECRET_KEY), CLS_DEFAULT_REGION and
-// CLS_TOPIC_ID.
+// Credentials, region and topic come from AGENTOBS_API_KEY (or
+// AGENTOBS_SECRET_ID and AGENTOBS_SECRET_KEY), AGENTOBS_DEFAULT_REGION and
+// AGENTOBS_TOPIC_ID. The legacy CLS_* / TENCENTCLOUD_* names are still
+// accepted.
 func ExampleNewHandler() {
 	ctx := context.Background()
 	handler, err := agentobs.NewHandler(ctx, &agentobs.Config{
