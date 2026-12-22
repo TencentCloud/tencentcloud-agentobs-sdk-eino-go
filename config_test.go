@@ -56,8 +56,8 @@ func TestCLSExporterRequest(t *testing.T) {
 	}))
 	defer server.Close()
 
-	// An ambient CLS_API_KEY would take precedence over the secrets under test.
-	t.Setenv(EnvAPIKey, "")
+	// Ambient credentials would take precedence over the secrets under test.
+	clearEnvAliases(t)
 	secretID, secretKey := "test-id", "test-key-value"
 	handler, err := NewHandler(context.Background(), &Config{
 		Endpoint:     server.URL,
@@ -166,11 +166,11 @@ func TestResolveCLSTransport(t *testing.T) {
 		}
 	})
 	t.Run("environment fallback", func(t *testing.T) {
+		clearEnvAliases(t)
 		t.Setenv(EnvRegion, "ap-shanghai")
 		t.Setenv(EnvTopicID, "env-topic")
 		t.Setenv(EnvSecretID, "env-id")
 		t.Setenv(EnvSecretKey, "env-key")
-		t.Setenv(EnvAPIKey, "")
 		transport, err := resolveCLSTransport(&Config{})
 		if err != nil {
 			t.Fatal(err)
@@ -199,11 +199,7 @@ func TestResolveCLSTransport(t *testing.T) {
 		"missing host":          func(c *Config) { c.Endpoint = "https://" },
 	} {
 		t.Run(name, func(t *testing.T) {
-			t.Setenv(EnvRegion, "")
-			t.Setenv(EnvTopicID, "")
-			t.Setenv(EnvSecretID, "")
-			t.Setenv(EnvSecretKey, "")
-			t.Setenv(EnvAPIKey, "")
+			clearEnvAliases(t)
 			cfg := valid()
 			mutate(cfg)
 			if _, err := resolveCLSTransport(cfg); err == nil {
@@ -227,15 +223,15 @@ func TestResolveCLSTransportAPIKey(t *testing.T) {
 		}
 	})
 	t.Run("environment fallback is trimmed and needs no secrets", func(t *testing.T) {
+		clearEnvAliases(t)
 		t.Setenv(EnvAPIKey, "  env-api-key\n")
-		t.Setenv(EnvSecretID, "")
-		t.Setenv(EnvSecretKey, "")
 		transport, err := resolveCLSTransport(&Config{Region: "ap-guangzhou", TopicID: "topic-1"})
 		if err != nil || transport.headers["x-cls-apikey"] != "env-api-key" {
 			t.Errorf("transport = %v, err = %v", transport, err)
 		}
 	})
 	t.Run("config field wins over environment", func(t *testing.T) {
+		clearEnvAliases(t)
 		t.Setenv(EnvAPIKey, "env-api-key")
 		transport, err := resolveCLSTransport(&Config{Region: "ap-guangzhou", TopicID: "topic-1", APIKey: "field-api-key"})
 		if err != nil || transport.headers["x-cls-apikey"] != "field-api-key" {
@@ -243,6 +239,7 @@ func TestResolveCLSTransportAPIKey(t *testing.T) {
 		}
 	})
 	t.Run("config secrets win over environment api key", func(t *testing.T) {
+		clearEnvAliases(t)
 		t.Setenv(EnvAPIKey, "env-api-key")
 		transport, err := resolveCLSTransport(&Config{Region: "ap-guangzhou", TopicID: "topic-1", SecretID: "id", SecretKey: "key"})
 		if err != nil {
@@ -256,6 +253,7 @@ func TestResolveCLSTransportAPIKey(t *testing.T) {
 		}
 	})
 	t.Run("environment api key wins over environment secrets", func(t *testing.T) {
+		clearEnvAliases(t)
 		t.Setenv(EnvAPIKey, "env-api-key")
 		t.Setenv(EnvSecretID, "env-id")
 		t.Setenv(EnvSecretKey, "env-key")
@@ -268,9 +266,7 @@ func TestResolveCLSTransportAPIKey(t *testing.T) {
 		}
 	})
 	t.Run("missing credentials mention the api key", func(t *testing.T) {
-		t.Setenv(EnvAPIKey, "")
-		t.Setenv(EnvSecretID, "")
-		t.Setenv(EnvSecretKey, "")
+		clearEnvAliases(t)
 		_, err := resolveCLSTransport(&Config{Region: "ap-guangzhou", TopicID: "topic-1"})
 		if err == nil || !strings.Contains(err.Error(), EnvAPIKey) {
 			t.Errorf("err = %v", err)
@@ -359,7 +355,7 @@ func TestNewHandlerValidation(t *testing.T) {
 	if _, err := NewHandler(context.Background(), &Config{SampleRate: 1.5}); err == nil {
 		t.Error("invalid sample rate accepted")
 	}
-	t.Setenv(EnvTopicID, "")
+	clearEnvAliases(t)
 	if _, err := NewHandler(context.Background(), &Config{Region: "ap-guangzhou", SecretID: "a", SecretKey: "b"}); err == nil {
 		t.Error("missing topic accepted")
 	}
@@ -367,7 +363,7 @@ func TestNewHandlerValidation(t *testing.T) {
 
 func TestErrorsDoNotLeakSecrets(t *testing.T) {
 	cfg := &Config{Region: "ap-guangzhou", SecretID: "AKIDsecretvalue", SecretKey: "topsecretkey", TopicID: "bad topic"}
-	t.Setenv(EnvAPIKey, "")
+	clearEnvAliases(t)
 	_, err := resolveCLSTransport(cfg)
 	if err == nil {
 		t.Fatal("expected error")
@@ -388,4 +384,165 @@ func TestSampling(t *testing.T) {
 	if kept > 5 {
 		t.Errorf("sampling kept %d of 50 traces", kept)
 	}
+}
+
+// clearEnvAliases clears every environment variable the SDK reads so a test
+// is hermetic regardless of the host environment.
+func clearEnvAliases(t *testing.T) {
+	t.Helper()
+	for _, k := range []string{
+		EnvAgentObsAPIKey, EnvAgentObsSecretID, EnvAgentObsSecretKey, EnvAgentObsRegion, EnvAgentObsTopicID,
+		EnvAPIKey, EnvSecretID, EnvSecretKey, EnvRegion, EnvTopicID,
+	} {
+		t.Setenv(k, "")
+	}
+}
+
+func clearEnvConflictWarned() {
+	envConflictMu.Lock()
+	envConflictWarned = map[string]bool{}
+	envConflictMu.Unlock()
+}
+
+func TestAgentObsEnvironmentVariables(t *testing.T) {
+	t.Run("AGENTOBS_* alone configures API key, region and topic", func(t *testing.T) {
+		clearEnvAliases(t)
+		t.Setenv(EnvAgentObsRegion, "ap-shanghai")
+		t.Setenv(EnvAgentObsTopicID, "agentobs-topic")
+		t.Setenv(EnvAgentObsAPIKey, "  agentobs-key\n")
+		transport, err := resolveCLSTransport(&Config{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if transport.endpoint != "https://ap-shanghai.cls.tencentcs.com/v1/traces" || transport.headers["topic_id"] != "agentobs-topic" {
+			t.Errorf("transport = %+v", transport)
+		}
+		if transport.headers["x-cls-apikey"] != "agentobs-key" {
+			t.Errorf("headers = %v", transport.headers)
+		}
+		if _, ok := transport.headers["Authorization"]; ok {
+			t.Error("Authorization must not be sent with an API key")
+		}
+	})
+
+	t.Run("AGENTOBS_SECRET_ID/KEY alone configure basic auth", func(t *testing.T) {
+		clearEnvAliases(t)
+		t.Setenv(EnvAgentObsRegion, "ap-guangzhou")
+		t.Setenv(EnvAgentObsTopicID, "topic-1")
+		t.Setenv(EnvAgentObsSecretID, "agentobs-id")
+		t.Setenv(EnvAgentObsSecretKey, "agentobs-key")
+		transport, err := resolveCLSTransport(&Config{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "Basic " + base64.StdEncoding.EncodeToString([]byte("agentobs-id:agentobs-key"))
+		if transport.headers["Authorization"] != want {
+			t.Errorf("authorization = %q, want %q", transport.headers["Authorization"], want)
+		}
+	})
+
+	t.Run("legacy names still work when AGENTOBS_* is unset", func(t *testing.T) {
+		clearEnvAliases(t)
+		t.Setenv(EnvRegion, "ap-shanghai")
+		t.Setenv(EnvTopicID, "legacy-topic")
+		t.Setenv(EnvAPIKey, "legacy-key")
+		transport, err := resolveCLSTransport(&Config{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if transport.headers["topic_id"] != "legacy-topic" || transport.headers["x-cls-apikey"] != "legacy-key" {
+			t.Errorf("headers = %v", transport.headers)
+		}
+	})
+
+	t.Run("AGENTOBS_* wins and logs the conflict once", func(t *testing.T) {
+		clearEnvAliases(t)
+		clearEnvConflictWarned()
+		t.Setenv(EnvAgentObsRegion, "ap-guangzhou")
+		t.Setenv(EnvRegion, "ap-shanghai")
+		t.Setenv(EnvAgentObsTopicID, "agentobs-topic")
+		t.Setenv(EnvTopicID, "legacy-topic")
+		t.Setenv(EnvAgentObsAPIKey, "agentobs-key")
+		t.Setenv(EnvAPIKey, "legacy-key")
+
+		var buf bytes.Buffer
+		prev := log.Writer()
+		log.SetOutput(&buf)
+		defer log.SetOutput(prev)
+
+		for i := 0; i < 2; i++ {
+			transport, err := resolveCLSTransport(&Config{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if transport.endpoint != "https://ap-guangzhou.cls.tencentcs.com/v1/traces" ||
+				transport.headers["topic_id"] != "agentobs-topic" ||
+				transport.headers["x-cls-apikey"] != "agentobs-key" {
+				t.Errorf("transport = %+v, headers = %v", transport, transport.headers)
+			}
+		}
+		out := buf.String()
+		for _, name := range []string{EnvAgentObsRegion, EnvRegion, EnvAgentObsTopicID, EnvTopicID, EnvAgentObsAPIKey, EnvAPIKey} {
+			if !strings.Contains(out, name) {
+				t.Errorf("conflict log missing %s: %q", name, out)
+			}
+		}
+		if strings.Count(out, "both "+EnvAgentObsAPIKey) != 1 {
+			t.Errorf("conflict should be logged once per setting: %q", out)
+		}
+		if strings.Contains(out, "agentobs-key") || strings.Contains(out, "legacy-key") {
+			t.Errorf("conflict log leaks values: %q", out)
+		}
+	})
+
+	t.Run("blank AGENTOBS_* falls back to the legacy name without warning", func(t *testing.T) {
+		clearEnvAliases(t)
+		clearEnvConflictWarned()
+		t.Setenv(EnvAgentObsRegion, "ap-guangzhou")
+		t.Setenv(EnvAgentObsAPIKey, "   ")
+		t.Setenv(EnvAPIKey, "legacy-key")
+		t.Setenv(EnvTopicID, "legacy-topic")
+
+		var buf bytes.Buffer
+		prev := log.Writer()
+		log.SetOutput(&buf)
+		defer log.SetOutput(prev)
+
+		transport, err := resolveCLSTransport(&Config{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if transport.headers["x-cls-apikey"] != "legacy-key" || transport.headers["topic_id"] != "legacy-topic" {
+			t.Errorf("headers = %v", transport.headers)
+		}
+		if strings.Contains(buf.String(), "both ") {
+			t.Errorf("blank AGENTOBS_* should not warn: %q", buf.String())
+		}
+	})
+
+	t.Run("errors name both AGENTOBS_* and legacy variables", func(t *testing.T) {
+		clearEnvAliases(t)
+		cases := []struct {
+			name string
+			cfg  *Config
+			want []string
+		}{
+			{"region", &Config{TopicID: "t", APIKey: "k"}, []string{EnvAgentObsRegion, EnvRegion}},
+			{"topic", &Config{Region: "ap-guangzhou", APIKey: "k"}, []string{EnvAgentObsTopicID, EnvTopicID}},
+			{"credentials", &Config{Region: "ap-guangzhou", TopicID: "t"}, []string{
+				EnvAgentObsAPIKey, EnvAPIKey, EnvAgentObsSecretID, EnvSecretID, EnvAgentObsSecretKey, EnvSecretKey,
+			}},
+		}
+		for _, tc := range cases {
+			_, err := resolveCLSTransport(tc.cfg)
+			if err == nil {
+				t.Fatalf("%s: expected error", tc.name)
+			}
+			for _, name := range tc.want {
+				if !strings.Contains(err.Error(), name) {
+					t.Errorf("%s: error missing %s: %v", tc.name, name, err)
+				}
+			}
+		}
+	})
 }

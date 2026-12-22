@@ -54,13 +54,13 @@ For Graph/Chain, register with `compose.WithCallbacks(handler)`. You can also re
 
 | Item | Source |
 | --- | --- |
-| API Key | `Config.APIKey`, otherwise the `CLS_API_KEY` environment variable |
-| SecretId / SecretKey | `Config.SecretID/SecretKey`, otherwise the `TENCENTCLOUD_SECRET_ID` / `TENCENTCLOUD_SECRET_KEY` environment variables |
-| Region | `Config.Region`, otherwise `CLS_DEFAULT_REGION`, e.g. `ap-guangzhou` |
-| Trace topic | `Config.TopicID`, otherwise `CLS_TOPIC_ID` |
+| API Key | `Config.APIKey`, otherwise the `AGENTOBS_API_KEY` environment variable (legacy `CLS_API_KEY` still accepted) |
+| SecretId / SecretKey | `Config.SecretID/SecretKey`, otherwise the `AGENTOBS_SECRET_ID` / `AGENTOBS_SECRET_KEY` environment variables (legacy `TENCENTCLOUD_SECRET_ID` / `TENCENTCLOUD_SECRET_KEY` still accepted) |
+| Region | `Config.Region`, otherwise `AGENTOBS_DEFAULT_REGION` (legacy `CLS_DEFAULT_REGION`), e.g. `ap-guangzhou` |
+| Trace topic | `Config.TopicID`, otherwise `AGENTOBS_TOPIC_ID` (legacy `CLS_TOPIC_ID`) |
 | Endpoint | Public `https://{region}.cls.tencentcs.com/v1/traces`; with `Intranet: true`, the VPC endpoint `{region}.cls.tencentyun.com`; or set `Endpoint` explicitly |
 
-Credential precedence: `Config.APIKey` > `Config.SecretID/SecretKey` > `CLS_API_KEY` > `TENCENTCLOUD_SECRET_ID/KEY`. Credentials set in `Config` always win over environment variables, so an ambient `CLS_API_KEY` never replaces secrets configured in code.
+Credential precedence: `Config.APIKey` > `Config.SecretID/SecretKey` > `AGENTOBS_API_KEY` > `AGENTOBS_SECRET_ID/KEY`. The legacy `CLS_*` / `TENCENTCLOUD_*` names keep working as fallbacks; when an `AGENTOBS_*` variable and its legacy name are both set to different values, `AGENTOBS_*` wins and the SDK logs a one-time warning (variable names only, never values). Credentials set in `Config` always win over environment variables, so an ambient `AGENTOBS_API_KEY` never replaces secrets configured in code.
 
 Requests use OTLP/HTTP protobuf with gzip compression and authenticate with the `x-cls-apikey` header (API Key) or HTTP Basic authentication (`SecretId:SecretKey`), and carry a `topic_id` header. For cross-region uploads, set `CrossRegion` to send the `x-cross-region` header.
 

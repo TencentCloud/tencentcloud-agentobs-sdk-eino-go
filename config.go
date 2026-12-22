@@ -16,6 +16,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -28,7 +29,7 @@ import (
 )
 
 // Version is the SDK version reported as the instrumentation scope version.
-const Version = "v0.1.1"
+const Version = "v0.1.2"
 
 const (
 	instrumentationName = "github.com/TencentCloud/tencentcloud-agentobs-sdk-eino-go"
@@ -45,6 +46,16 @@ const (
 	tracesPath     = "/v1/traces"
 
 	// Environment variables used when the corresponding Config field is empty.
+	// The AGENTOBS_* names are preferred; the legacy CLS_* / TENCENTCLOUD_*
+	// names below remain accepted as fallbacks.
+	EnvAgentObsAPIKey    = "AGENTOBS_API_KEY"
+	EnvAgentObsSecretID  = "AGENTOBS_SECRET_ID"
+	EnvAgentObsSecretKey = "AGENTOBS_SECRET_KEY"
+	EnvAgentObsRegion    = "AGENTOBS_DEFAULT_REGION"
+	EnvAgentObsTopicID   = "AGENTOBS_TOPIC_ID"
+
+	// Legacy environment variable names, still accepted when AGENTOBS_* is
+	// unset or blank. Prefer the EnvAgentObs* constants above.
 	EnvAPIKey    = "CLS_API_KEY"
 	EnvSecretID  = "TENCENTCLOUD_SECRET_ID"
 	EnvSecretKey = "TENCENTCLOUD_SECRET_KEY"
@@ -79,7 +90,8 @@ type Config struct {
 	// OpenTelemetry defaults.
 	RetryConfig *RetryConfig
 	// Region is the CLS region, for example "ap-guangzhou". Falls back to
-	// CLS_DEFAULT_REGION. Ignored when Endpoint is set.
+	// AGENTOBS_DEFAULT_REGION (legacy CLS_DEFAULT_REGION). Ignored when
+	// Endpoint is set.
 	Region string
 	// Environment is the resource deployment.environment.name.
 	Environment string
@@ -87,22 +99,25 @@ type Config struct {
 	// region, for example "ap-guangzhou".
 	CrossRegion string
 	// APIKey authenticates the upload with the x-cls-apikey header and takes
-	// precedence over SecretID/SecretKey. Falls back to CLS_API_KEY only when
-	// none of APIKey/SecretID/SecretKey is set in Config. Never hardcode it.
+	// precedence over SecretID/SecretKey. Falls back to AGENTOBS_API_KEY
+	// (legacy CLS_API_KEY) only when none of APIKey/SecretID/SecretKey is set
+	// in Config. Never hardcode it.
 	APIKey string
 	// SecretID authenticates the upload (HTTP Basic) together with SecretKey
-	// when no APIKey is set. Falls back to TENCENTCLOUD_SECRET_ID. Never
-	// hardcode it; use a CAM sub-account restricted to CLS writes.
+	// when no APIKey is set. Falls back to AGENTOBS_SECRET_ID (legacy
+	// TENCENTCLOUD_SECRET_ID). Never hardcode it; use a CAM sub-account
+	// restricted to CLS writes.
 	SecretID string
 	// TopicID is the CLS trace topic ID ({app}-trace-topic). Falls back to
-	// CLS_TOPIC_ID.
+	// AGENTOBS_TOPIC_ID (legacy CLS_TOPIC_ID).
 	TopicID string
 	// Endpoint overrides the derived trace URL. A URL without a path gets
 	// /v1/traces appended. Only https is accepted unless Insecure is set.
 	Endpoint string
 	// ServiceName is the resource service.name. Defaults to "eino-agent".
 	ServiceName string
-	// SecretKey pairs with SecretID. Falls back to TENCENTCLOUD_SECRET_KEY.
+	// SecretKey pairs with SecretID. Falls back to AGENTOBS_SECRET_KEY
+	// (legacy TENCENTCLOUD_SECRET_KEY).
 	SecretKey string
 	// Release is the resource service.version.
 	Release string
@@ -338,9 +353,12 @@ func resolveCLSTransport(cfg *Config) (*clsTransport, error) {
 	if err != nil {
 		return nil, err
 	}
-	topicID := strings.TrimSpace(firstNonEmpty(cfg.TopicID, os.Getenv(EnvTopicID)))
+	topicID := strings.TrimSpace(cfg.TopicID)
 	if topicID == "" {
-		return nil, fmt.Errorf("agentobs: CLS topic ID is required (Config.TopicID or %s)", EnvTopicID)
+		topicID = envAlias(EnvAgentObsTopicID, EnvTopicID)
+	}
+	if topicID == "" {
+		return nil, fmt.Errorf("agentobs: CLS topic ID is required (Config.TopicID or %s / %s)", EnvAgentObsTopicID, EnvTopicID)
 	}
 	if !topicIDPattern.MatchString(topicID) {
 		return nil, errors.New("agentobs: invalid CLS topic ID")
@@ -367,13 +385,14 @@ func resolveCLSTransport(cfg *Config) (*clsTransport, error) {
 
 // clsAuthHeader picks the credential header. Explicit Config fields win over
 // environment variables, and within each source an API Key wins over
-// SecretID/SecretKey: Config.APIKey, Config.SecretID/SecretKey, CLS_API_KEY,
-// then TENCENTCLOUD_SECRET_ID/KEY. A malformed key is an error rather than a
+// SecretID/SecretKey: Config.APIKey, Config.SecretID/SecretKey, then
+// AGENTOBS_API_KEY (legacy CLS_API_KEY), then AGENTOBS_SECRET_ID/KEY (legacy
+// TENCENTCLOUD_SECRET_ID/KEY). A malformed key is an error rather than a
 // silent fallback to the secrets.
 func clsAuthHeader(cfg *Config) (string, string, error) {
 	apiKey := strings.TrimSpace(cfg.APIKey)
 	if apiKey == "" && strings.TrimSpace(cfg.SecretID) == "" && strings.TrimSpace(cfg.SecretKey) == "" {
-		apiKey = strings.TrimSpace(os.Getenv(EnvAPIKey))
+		apiKey = envAlias(EnvAgentObsAPIKey, EnvAPIKey)
 	}
 	if apiKey != "" {
 		if strings.ContainsFunc(apiKey, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
@@ -381,10 +400,17 @@ func clsAuthHeader(cfg *Config) (string, string, error) {
 		}
 		return "x-cls-apikey", apiKey, nil
 	}
-	secretID := strings.TrimSpace(firstNonEmpty(cfg.SecretID, os.Getenv(EnvSecretID)))
-	secretKey := strings.TrimSpace(firstNonEmpty(cfg.SecretKey, os.Getenv(EnvSecretKey)))
+	secretID := strings.TrimSpace(cfg.SecretID)
+	if secretID == "" {
+		secretID = envAlias(EnvAgentObsSecretID, EnvSecretID)
+	}
+	secretKey := strings.TrimSpace(cfg.SecretKey)
+	if secretKey == "" {
+		secretKey = envAlias(EnvAgentObsSecretKey, EnvSecretKey)
+	}
 	if secretID == "" || secretKey == "" {
-		return "", "", fmt.Errorf("agentobs: CLS credentials are required (Config.APIKey or %s, or Config.SecretID/SecretKey or %s/%s)", EnvAPIKey, EnvSecretID, EnvSecretKey)
+		return "", "", fmt.Errorf("agentobs: CLS credentials are required (Config.APIKey or %s / %s, or Config.SecretID/SecretKey or %s / %s and %s / %s)",
+			EnvAgentObsAPIKey, EnvAPIKey, EnvAgentObsSecretID, EnvSecretID, EnvAgentObsSecretKey, EnvSecretKey)
 	}
 	if strings.ContainsAny(secretID, ":\r\n") || strings.ContainsAny(secretKey, "\r\n") {
 		return "", "", errors.New("agentobs: invalid CLS credentials")
@@ -416,9 +442,12 @@ func clsTraceEndpoint(cfg *Config) (string, error) {
 		parsed.RawQuery, parsed.Fragment = "", ""
 		return parsed.String(), nil
 	}
-	region := strings.TrimSpace(firstNonEmpty(cfg.Region, os.Getenv(EnvRegion)))
+	region := strings.TrimSpace(cfg.Region)
 	if region == "" {
-		return "", fmt.Errorf("agentobs: CLS region is required (Config.Region or %s)", EnvRegion)
+		region = envAlias(EnvAgentObsRegion, EnvRegion)
+	}
+	if region == "" {
+		return "", fmt.Errorf("agentobs: CLS region is required (Config.Region or %s / %s)", EnvAgentObsRegion, EnvRegion)
 	}
 	if !regionPattern.MatchString(region) {
 		return "", fmt.Errorf("agentobs: invalid CLS region %q", region)
@@ -489,6 +518,38 @@ func defaultString(value, fallback string) string {
 		return value
 	}
 	return fallback
+}
+
+// envAlias reads the preferred environment variable and falls back to the
+// legacy name. A blank preferred value counts as unset. When both are set to
+// different values the preferred one wins and the conflict is logged once
+// (variable names only, never values).
+func envAlias(preferred, legacy string) string {
+	p := strings.TrimSpace(os.Getenv(preferred))
+	l := strings.TrimSpace(os.Getenv(legacy))
+	if p != "" {
+		if l != "" && l != p {
+			warnEnvConflictOnce(preferred, legacy)
+		}
+		return p
+	}
+	return l
+}
+
+var (
+	envConflictMu     sync.Mutex
+	envConflictWarned = map[string]bool{}
+)
+
+func warnEnvConflictOnce(preferred, legacy string) {
+	envConflictMu.Lock()
+	if envConflictWarned[preferred] {
+		envConflictMu.Unlock()
+		return
+	}
+	envConflictWarned[preferred] = true
+	envConflictMu.Unlock()
+	log.Printf("agentobs: both %s and %s are set with different values, using %s", preferred, legacy, preferred)
 }
 
 func firstNonEmpty(values ...string) string {
